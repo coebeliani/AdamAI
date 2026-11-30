@@ -425,11 +425,8 @@ body{padding-top:var(--design-total-header-height,76px)!important;}
 </div>
 <div class="panel" style="margin-top:20px;margin-bottom:20px;">
     <h2>Automated vs. draft</h2>
-    <p class="design-help">Legacy cases use their selected mode. Messages sent by the Auto tabs count as automated. The second chart also counts Auto handoffs as automated.</p>
-    <div class="dashboard-grid">
-        <div><h3>Excluding handoffs</h3><div id="automationMixWithoutHandoffs" style="height:280px;"></div></div>
-        <div><h3>Including handoffs</h3><div id="automationMixWithHandoffs" style="height:280px;"></div></div>
-    </div>
+    <p class="design-help">Legacy cases use their selected mode. Messages sent by the Auto tabs count as automated. Handoffs are excluded.</p>
+    <div id="automationMixChart" style="height:280px;"></div>
     <p id="automationMixStatus" class="design-help" role="status"></p>
 </div>
 </section>
@@ -1051,7 +1048,7 @@ document.getElementById('tab-errors').style.display = tab === 'errors' ? 'block'
             document.querySelectorAll('#autoSourceCharts .auto-source-plot').forEach(chart => {
                 if (!chart.hidden && chart.data && chart.offsetWidth) Plotly.Plots.resize(chart);
             });
-            ['volumeChart', 'marketPieChart', 'automationMixWithoutHandoffs', 'automationMixWithHandoffs'].forEach(id => {
+            ['volumeChart', 'marketPieChart', 'automationMixChart'].forEach(id => {
                 const chart = document.getElementById(id);
                 if (chart?.data && chart.offsetWidth) Plotly.Plots.resize(chart);
             });
@@ -1348,7 +1345,6 @@ function renderCombinedReporting(legacyRows, autoRows) {
     const markets = new Map();
     let legacyAutomated = 0;
     let draft = 0;
-    let executions = 0;
     let messagesSent = 0;
     const hasHandoffs = autoSummary?.length > 0 && autoSummary[0].handoffs !== null;
 
@@ -1380,7 +1376,6 @@ function renderCombinedReporting(legacyRows, autoRows) {
         category.checked += checked;
         category.successful += row.executions - mistakes;
         category.rateBase += row.executions;
-        executions += row.executions;
         if (hasHandoffs) {
             const sent = row.executions - row.handoffs;
             messagesSent += sent;
@@ -1392,7 +1387,7 @@ function renderCombinedReporting(legacyRows, autoRows) {
     document.getElementById('automationMixStatus').textContent = [
         autoSummaryFailed ? (autoSummary ? 'Showing the last loaded Auto data.' : 'Auto data is unavailable.') : '',
         RAW_DATA.length && !legacySelectedModeAvailable ? 'Legacy mode selections are unavailable.' : '',
-        executions && !hasHandoffs ? 'Auto handoff counts are unavailable for the excluding-handoffs views.' : ''
+        autoRows.length && !hasHandoffs ? 'Auto message counts are unavailable for Trends and the automation split.' : ''
     ].filter(Boolean).join(' ');
 
     const days = [...daily.keys()].sort();
@@ -1400,10 +1395,11 @@ function renderCombinedReporting(legacyRows, autoRows) {
     const pie = (labels, values) => ({labels, values, type: 'pie', hole: 0.4, sort: false,
         hovertemplate: '%{label}: %{value:,} (%{percent})<extra></extra>'});
     const layout = {margin: {t: 10, b: 45, l: 45, r: 12}, legend: {orientation: 'h'}};
-    const modeTrace = automated => ({
+    const automated = legacyAutomated + messagesSent;
+    const modeTrace = {
         ...pie(['Automated', 'Draft'], [automated, draft]),
         textinfo: 'label+percent', marker: {colors: ['#10b981', '#3b82f6']}
-    });
+    };
     const plots = [
         ['volumeChart', days.length, {
             x: days, y: days.map(day => daily.get(day)), type: 'scatter', mode: 'lines', fill: 'tozeroy',
@@ -1411,10 +1407,7 @@ function renderCombinedReporting(legacyRows, autoRows) {
         }, {...layout, xaxis: {type: 'date'}, yaxis: {rangemode: 'tozero'}}],
         ['marketPieChart', marketTotals.length,
             pie(marketTotals.map(([label]) => escapeHTML(label)), marketTotals.map(([, count]) => count)), layout],
-        ['automationMixWithoutHandoffs', legacyAutomated + messagesSent + draft,
-            modeTrace(legacyAutomated + messagesSent), layout],
-        ['automationMixWithHandoffs', legacyAutomated + executions + draft,
-            modeTrace(legacyAutomated + executions), layout]
+        ['automationMixChart', automated + draft, modeTrace, layout]
     ];
     for (const [id, count, trace, chartLayout] of plots) {
         const chart = document.getElementById(id);
@@ -1431,16 +1424,18 @@ function renderCombinedReporting(legacyRows, autoRows) {
 function renderAutoSourceKpis(container, rows, hasHandoffs) {
     const totals = {executions: 0, handoffs: 0, good: 0, major: 0, minor: 0, unspecified: 0};
     rows.forEach(row => addAutoCounts(totals, row));
-    const {coverage, mistakeRate} = autoPerformanceMetrics(totals);
+    const {checked, mistakes, coverage, mistakeRate} = autoPerformanceMetrics(totals);
+    const messagesSent = totals.executions - totals.handoffs;
     const cards = [
-        ['Executions', totals.executions.toLocaleString()],
-        ['Messages sent', hasHandoffs ? (totals.executions - totals.handoffs).toLocaleString() : '—'],
+        ['Volume', totals.executions.toLocaleString()],
+        ['Messages sent', hasHandoffs ? messagesSent.toLocaleString() : '—',
+            hasHandoffs && totals.executions ? formatAutoRate(messagesSent, totals.executions) + ' of volume' : ''],
         ['Handoffs', hasHandoffs ? totals.handoffs.toLocaleString() : '—'],
-        ['Check coverage', coverage],
-        ['Mistake rate among checked', mistakeRate]
+        ['Check coverage', coverage, checked.toLocaleString() + ' checked'],
+        ['Mistake rate among checked', mistakeRate, mistakes.toLocaleString() + (mistakes === 1 ? ' mistake' : ' mistakes')]
     ];
-    container.innerHTML = cards.map(([label, value]) => `<div class="kpi-card"><div class="kpi-label">${label}</div>
-        <div class="kpi-value">${value}</div></div>`).join('');
+    container.innerHTML = cards.map(([label, value, detail]) => `<div class="kpi-card"><div class="kpi-label">${label}</div>
+        <div class="kpi-value">${value}</div>${detail ? `<div class="kpi-trend">${detail}</div>` : ''}</div>`).join('');
 }
 
 function renderAutoSourceCharts(rows, hasMarket, hasHandoffs) {
@@ -1626,15 +1621,18 @@ function renderLegacyAutomationChecks(rows) {
         yaxis: {title: 'Checked'}, legend: {orientation: 'h'}}, {responsive: true});
 }
 
+function formatAutoRate(count, total) {
+    return total ? (100 * count / total).toFixed(1) + '%' : '—';
+}
+
 function autoPerformanceMetrics(row) {
     const mistakes = row.major + row.minor + row.unspecified;
     const checked = row.good + mistakes;
-    const formatRate = (count, total) => total ? (100 * count / total).toFixed(1) + '%' : '—';
     return {
         checked,
         mistakes,
-        coverage: formatRate(checked, row.executions),
-        mistakeRate: formatRate(mistakes, checked)
+        coverage: formatAutoRate(checked, row.executions),
+        mistakeRate: formatAutoRate(mistakes, checked)
     };
 }
 
