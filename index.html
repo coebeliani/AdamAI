@@ -418,7 +418,20 @@ body{padding-top:var(--design-total-header-height,76px)!important;}
     </div>
 
     
-<div class="panel design-comparison"><h2>Performance across reporting categories</h2><p class="design-help">Success rate and check volume for the selected date range. Select a category above to view its full report.</p><div id="designComparison"></div></div>
+<div class="panel design-comparison">
+    <h2>Performance across reporting categories</h2>
+    <p class="design-help">Volume includes legacy cases and Auto executions. Checked counts recorded reviews. Success rates use checked legacy cases and all Auto executions, which count as successful unless a mistake was recorded.</p>
+    <div id="designComparison"></div>
+</div>
+<div class="panel" style="margin-top:20px;margin-bottom:20px;">
+    <h2>Automated vs. draft</h2>
+    <p class="design-help">Legacy cases use their selected mode. Messages sent by the Auto tabs count as automated. The second chart also counts Auto handoffs as automated.</p>
+    <div class="dashboard-grid">
+        <div><h3>Excluding handoffs</h3><div id="automationMixWithoutHandoffs" style="height:280px;"></div></div>
+        <div><h3>Including handoffs</h3><div id="automationMixWithHandoffs" style="height:280px;"></div></div>
+    </div>
+    <p id="automationMixStatus" class="design-help" role="status"></p>
+</div>
 </section>
 <section id="design-email" class="design-section"><div class="design-section-heading"><span class="design-eyebrow">REPORTING SECTION</span><h2>Email</h2></div>
 <div class="panel" style="margin-bottom:20px;">
@@ -589,11 +602,13 @@ body{padding-top:var(--design-total-header-height,76px)!important;}
         
 <div class="dashboard-grid">
             <div class="panel"> 
-                <h2>Daily volume trend</h2> 
+                <h2>Daily volume trend</h2>
+                <p class="design-help">Legacy cases and Auto messages sent, excluding handoffs.</p>
                 <div id="volumeChart" style="height: 300px;"></div> 
             </div> 
             <div class="panel"> 
-                <h2>market share</h2> 
+                <h2>Market share</h2>
+                <p class="design-help">Same volume as the daily trend, grouped by market.</p>
                 <div id="marketPieChart" style="height: 300px;"></div> 
             </div> 
         </div>
@@ -902,6 +917,7 @@ let autoSummaryRequestId = 0;
 
 const TARGET_PCT = 95; 
 let RAW_DATA = []; 
+let legacySelectedModeAvailable = false;
 let RAW_LOGS = [];
 const MONITORING_TYPES = [
     'CONTROL',
@@ -1034,6 +1050,10 @@ document.getElementById('tab-errors').style.display = tab === 'errors' ? 'block'
         requestAnimationFrame(() => {
             document.querySelectorAll('#autoSourceCharts .auto-source-plot').forEach(chart => {
                 if (!chart.hidden && chart.data && chart.offsetWidth) Plotly.Plots.resize(chart);
+            });
+            ['volumeChart', 'marketPieChart', 'automationMixWithoutHandoffs', 'automationMixWithHandoffs'].forEach(id => {
+                const chart = document.getElementById(id);
+                if (chart?.data && chart.offsetWidth) Plotly.Plots.resize(chart);
             });
         });
     }
@@ -1179,6 +1199,7 @@ return {
     TicketProblem: String(row["Ticket Problem"] ?? "").trim() || null,
     CheckType: String(row.CheckType ?? row.checktype ?? "").trim(),
     Mode: modeNorm,
+    SelectedMode: normalizeMode(row['Selected Mode']),
     SourceSheet: sourceSheet,
                     SourceRow: sourceRow,
                     sourceHint: topicNorm || "NO_TOPIC_RAW",
@@ -1197,6 +1218,7 @@ return {
                 };
             }); 
             
+legacySelectedModeAvailable = results.meta.fields.includes('Selected Mode');
 applyFilters();
 
 await Promise.all([
@@ -1295,6 +1317,8 @@ function renderAutoReports() {
     const from = document.getElementById('dateFrom').value;
     const to = document.getElementById('dateTo').value;
     const inRange = (autoSummary ?? []).filter(row => (!from || row.day >= from) && (!to || row.day <= to));
+    const legacyRows = RAW_DATA.filter(row => row.isoDate && (!from || row.isoDate >= from) && (!to || row.isoDate <= to));
+    renderCombinedReporting(legacyRows, inRange);
 
     if (!autoSummary) {
         const message = autoSummaryFailed ? 'Auto tab summary is unavailable.' : 'Loading Auto tab summary…';
@@ -1314,6 +1338,94 @@ function renderAutoReports() {
     const volumeRows = volume.map(row => [...dimensionValues(row), ...executionCounts(row).map(count => count.toLocaleString())]);
     renderAutoTable(volumeEl, [...dimensions, ...executionColumns], volumeRows,
         'No executions in the selected range.');
+}
+
+function renderCombinedReporting(legacyRows, autoRows) {
+    const categories = new Map(['Email', 'TnT', 'Tickets', 'Auftrag Tickets'].map(label =>
+        [label, {volume: 0, checked: 0, successful: 0, rateBase: 0}]));
+    const autoCategories = {'Auto Emails': 'Email', 'Auto TnT': 'TnT', 'Auto A-TnT': 'TnT'};
+    const daily = new Map();
+    const markets = new Map();
+    let legacyAutomated = 0;
+    let draft = 0;
+    let executions = 0;
+    let messagesSent = 0;
+    const hasHandoffs = autoSummary?.length > 0 && autoSummary[0].handoffs !== null;
+
+    function addVolume(day, market, count) {
+        daily.set(day, (daily.get(day) ?? 0) + count);
+        if (!count) return;
+        const label = market || 'Unspecified';
+        markets.set(label, (markets.get(label) ?? 0) + count);
+    }
+
+    for (const row of legacyRows) {
+        const category = categories.get(row.CheckType);
+        if (!category || (row.CheckType === 'Tickets' && row.Topic !== 'Ticket')) continue;
+        category.volume++;
+        const result = normalizeSuccess(row.Sukces);
+        if (result && result !== 'INVALID') {
+            category.checked++;
+            category.rateBase++;
+        }
+        if (result === 'YES') category.successful++;
+        if (row.SelectedMode === 'Automated') legacyAutomated++;
+        if (row.SelectedMode === 'Draft') draft++;
+        addVolume(row.isoDate, row.Market, 1);
+    }
+    for (const row of autoRows) {
+        const category = categories.get(autoCategories[row.source]);
+        const {checked, mistakes} = autoPerformanceMetrics(row);
+        category.volume += row.executions;
+        category.checked += checked;
+        category.successful += row.executions - mistakes;
+        category.rateBase += row.executions;
+        executions += row.executions;
+        if (hasHandoffs) {
+            const sent = row.executions - row.handoffs;
+            messagesSent += sent;
+            addVolume(row.day, row.market, sent);
+        }
+    }
+    renderDesignComparison(categories);
+
+    document.getElementById('automationMixStatus').textContent = [
+        autoSummaryFailed ? (autoSummary ? 'Showing the last loaded Auto data.' : 'Auto data is unavailable.') : '',
+        RAW_DATA.length && !legacySelectedModeAvailable ? 'Legacy mode selections are unavailable.' : '',
+        executions && !hasHandoffs ? 'Auto handoff counts are unavailable for the excluding-handoffs views.' : ''
+    ].filter(Boolean).join(' ');
+
+    const days = [...daily.keys()].sort();
+    const marketTotals = [...markets].sort(([a, first], [b, second]) => second - first || a.localeCompare(b));
+    const pie = (labels, values) => ({labels, values, type: 'pie', hole: 0.4, sort: false,
+        hovertemplate: '%{label}: %{value:,} (%{percent})<extra></extra>'});
+    const layout = {margin: {t: 10, b: 45, l: 45, r: 12}, legend: {orientation: 'h'}};
+    const modeTrace = automated => ({
+        ...pie(['Automated', 'Draft'], [automated, draft]),
+        textinfo: 'label+percent', marker: {colors: ['#10b981', '#3b82f6']}
+    });
+    const plots = [
+        ['volumeChart', days.length, {
+            x: days, y: days.map(day => daily.get(day)), type: 'scatter', mode: 'lines', fill: 'tozeroy',
+            hovertemplate: '%{x|%d/%m/%Y}: %{y:,}<extra></extra>'
+        }, {...layout, xaxis: {type: 'date'}, yaxis: {rangemode: 'tozero'}}],
+        ['marketPieChart', marketTotals.length,
+            pie(marketTotals.map(([label]) => escapeHTML(label)), marketTotals.map(([, count]) => count)), layout],
+        ['automationMixWithoutHandoffs', legacyAutomated + messagesSent + draft,
+            modeTrace(legacyAutomated + messagesSent), layout],
+        ['automationMixWithHandoffs', legacyAutomated + executions + draft,
+            modeTrace(legacyAutomated + executions), layout]
+    ];
+    for (const [id, count, trace, chartLayout] of plots) {
+        const chart = document.getElementById(id);
+        if (count) {
+            if (!chart.data) chart.textContent = '';
+            Plotly.react(chart, [trace], chartLayout, {responsive: true});
+        } else {
+            if (chart.data) Plotly.purge(chart);
+            chart.textContent = 'No data in the selected date range.';
+        }
+    }
 }
 
 function renderAutoSourceKpis(container, rows, hasHandoffs) {
@@ -1958,7 +2070,6 @@ renderKPIs(calculateStats(currentTicketsFiltered), calculateStats(prevTicketsFil
 renderTicketsCharts(currentTickets);
 renderKPIs(calculateStats(currentAuftragFiltered), calculateStats(prevAuftragFiltered), 'auftragKpis');
 renderAuftragCharts(currentAuftrag);
-renderDesignComparison(currentEmail,currentTnT,currentTickets,currentAuftrag);
 renderAuftragSmallTopicChart(currentAuftrag);
 
 // Volume tab - daily volume charts
@@ -2881,17 +2992,6 @@ document.getElementById('mainBarChart').on('plotly_click', function(data) {
     const daysISO = Object.keys(stats.trend).sort(); 
     const daysDMY = daysISO.map(d => formatToDMY(d)); 
 
-    Plotly.newPlot('volumeChart', [{ 
-        x: daysDMY, 
-        y: daysISO.map(d => stats.trend[d]), 
-        type: 'scatter', 
-        fill: 'tozeroy' 
-    }], { 
-        margin: { t: 10, b: 100, l: 40, r: 10 } 
-    }, {
-        responsive: true
-    }); 
-
     const successTrendData = daysISO.map(d => { 
         const vol = stats.trend[d] || 0; 
         const ok = stats.dailyOk[d] || 0; 
@@ -2920,33 +3020,6 @@ document.getElementById('mainBarChart').on('plotly_click', function(data) {
     }, {
         responsive: true
     }); 
-
-    const mPie = Object.entries(stats.mStats).sort((a, b) => b[1].total - a[1].total); 
-
-    Plotly.newPlot(
-        'marketPieChart',
-        [{
-            labels: mPie.map(e => e[0]),
-            values: mPie.map(e => e[1].total),
-            type: 'pie',
-            hole: 0.4,
-            automargin: true
-        }],
-       {
-    margin: { t: 20, b: 20, l: 20, r: 120 },
-    autosize: true,
-    legend: {
-        orientation: 'v',
-        x: 1,
-        xanchor: 'left',
-        y: 0.5,
-        font: { size: 10 }
-    }
-},
-        {
-            responsive: true
-        }
-    );
 
     const automationValues = [
         stats.modeStats?.Automated?.total || 0,
@@ -2993,9 +3066,7 @@ document.getElementById('mainBarChart').on('plotly_click', function(data) {
             'tntSmallTopicBarChart',
             'automationCoverageChart',
             'smallTopicChart',
-            'volumeChart',
             'successRateChart',
-            'marketPieChart',
             'automationModeChart',
             'workdayChart'
         ].forEach(id => {
@@ -4293,16 +4364,18 @@ function jumpToDesignSection(section) {
         window.scrollTo({top:Math.max(0,top),behavior:'smooth'});
     }
 }
-function renderDesignComparison(email,tnt,tickets,auftrag) {
-    const el=document.getElementById('designComparison');if(!el)return;
-    const groups=[['Email',email],['TnT',tnt],['Tickets',tickets],['Auftrag Tickets',auftrag]];
-    const cells=groups.map(([label,rows])=>{
-        const count=rows.length, successful=rows.filter(r=>normalizeSuccess(r.Sukces)==='YES').length;
-        const rate=count?100*successful/count:0;
-        const tint=rate>=95?'#10b981':rate>=90?'#f59e0b':'#ef4444';
-        return '<tr><td><strong>'+label+'</strong></td><td>'+count.toLocaleString()+'</td><td>'+successful.toLocaleString()+'</td><td><strong>'+(count?rate.toFixed(1)+'%':'—')+'</strong></td><td style="width:24%"><div class="design-rate-track"><div class="design-rate-fill" style="width:'+rate+'%;background:'+tint+'"></div></div></td></tr>';
+function renderDesignComparison(categories) {
+    const cells = [...categories].map(([label, {volume, checked, successful, rateBase}]) => {
+        const rate = rateBase ? 100 * successful / rateBase : 0;
+        const tint = rate >= 95 ? '#10b981' : rate >= 90 ? '#f59e0b' : '#ef4444';
+        const counts = [volume, checked, successful].map(count => count.toLocaleString());
+        return `<tr><td><strong>${escapeHTML(label)}</strong></td>${counts.map(count => `<td>${count}</td>`).join('')}
+            <td><strong>${rateBase ? rate.toFixed(1) + '%' : '—'}</strong></td>
+            <td style="width:24%"><div class="design-rate-track"><div class="design-rate-fill" style="width:${rate}%;background:${tint}"></div></div></td></tr>`;
     });
-    el.innerHTML='<div style="overflow-x:auto"><table class="design-compare-table"><thead><tr><th>Category</th><th>Checks</th><th>Successful</th><th>Success rate</th><th>vs. 95% target</th></tr></thead><tbody>'+cells.join('')+'</tbody></table></div>';
+    document.getElementById('designComparison').innerHTML = `<div style="overflow-x:auto"><table class="design-compare-table">
+        <thead><tr><th>Category</th><th>Volume</th><th>Checked</th><th>Successful</th><th>Success rate</th><th>vs. 95% target</th></tr></thead>
+        <tbody>${cells.join('')}</tbody></table></div>`;
 }
 function initializeDesignNav() {
     const nav=document.querySelector('.design-sticky-nav');if(!nav)return;
