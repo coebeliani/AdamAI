@@ -552,15 +552,7 @@ body{padding-top:var(--design-total-header-height,76px)!important;}
 
 </section>
 <section id="design-automation" class="design-section"><div class="design-section-heading"><span class="design-eyebrow">REPORTING SECTION</span><h2>Automation</h2></div>
-<div class="panel" style="margin-bottom:20px;">
-    <h2>Automation overview</h2>
-    <div id="autoPerformanceKpis" class="kpi-grid"></div>
-</div>
-<div class="panel" style="margin-bottom:20px;">
-    <h2>Automation by source</h2>
-    <p class="design-help">Click a flow in the chart or table to see its market breakdown.</p>
-    <p id="autoSourceChartStatus" role="status">Loading Auto tab summary…</p>
-</div>
+<p id="autoSourceChartStatus" role="status">Loading Auto tab summary…</p>
 <div id="autoSourceCharts"></div>
 <div class="panel">
     <h2 id="n8nMonitoringSection">
@@ -1300,9 +1292,9 @@ function fetchAutoSummary(ts) {
 
 function renderAutoReports() {
     const volumeEl = document.getElementById('autoVolumeSummary');
-    const kpis = document.getElementById('autoPerformanceKpis');
     const from = document.getElementById('dateFrom').value;
     const to = document.getElementById('dateTo').value;
+    const inRange = (autoSummary ?? []).filter(row => (!from || row.day >= from) && (!to || row.day <= to));
 
     if (!autoSummary) {
         const message = autoSummaryFailed ? 'Auto tab summary is unavailable.' : 'Loading Auto tab summary…';
@@ -1311,24 +1303,10 @@ function renderAutoReports() {
         return;
     }
 
-    const inRange = autoSummary.filter(row => (!from || row.day >= from) && (!to || row.day <= to));
     const hasMarket = autoSummary.some(row => row.market !== null);
     const hasHandoffs = autoSummary.some(row => row.handoffs !== null);
     renderAutoSourceCharts(inRange, hasMarket, hasHandoffs);
     const volume = groupAutoExecutions(inRange, document.getElementById('autoVolumeSource').value);
-    const totals = { executions: 0, handoffs: 0, good: 0, major: 0, minor: 0, unspecified: 0 };
-    inRange.forEach(row => addAutoCounts(totals, row));
-    const { coverage, mistakeRate } = autoPerformanceMetrics(totals);
-    const cards = [
-        ['Executions', totals.executions.toLocaleString()],
-        ['Messages sent', hasHandoffs ? (totals.executions - totals.handoffs).toLocaleString() : '—'],
-        ['Handoffs', hasHandoffs ? totals.handoffs.toLocaleString() : '—'],
-        ['Check coverage', coverage],
-        ['Mistake rate among checked', mistakeRate]
-    ];
-    kpis.innerHTML = cards.map(([label, value]) => `<div class="kpi-card"><div class="kpi-label">${label}</div>
-        <div class="kpi-value">${value}</div></div>`).join('');
-
     const dimensions = hasMarket ? ['Execution day', 'Flow/Topic', 'Market'] : ['Execution day', 'Flow/Topic'];
     const dimensionValues = row => hasMarket ? [row.day, row.flow, row.market] : [row.day, row.flow];
     const executionColumns = hasHandoffs ? ['Executions', 'Handoffs'] : ['Executions'];
@@ -1336,6 +1314,21 @@ function renderAutoReports() {
     const volumeRows = volume.map(row => [...dimensionValues(row), ...executionCounts(row).map(count => count.toLocaleString())]);
     renderAutoTable(volumeEl, [...dimensions, ...executionColumns], volumeRows,
         'No executions in the selected range.');
+}
+
+function renderAutoSourceKpis(container, rows, hasHandoffs) {
+    const totals = {executions: 0, handoffs: 0, good: 0, major: 0, minor: 0, unspecified: 0};
+    rows.forEach(row => addAutoCounts(totals, row));
+    const {coverage, mistakeRate} = autoPerformanceMetrics(totals);
+    const cards = [
+        ['Executions', totals.executions.toLocaleString()],
+        ['Messages sent', hasHandoffs ? (totals.executions - totals.handoffs).toLocaleString() : '—'],
+        ['Handoffs', hasHandoffs ? totals.handoffs.toLocaleString() : '—'],
+        ['Check coverage', coverage],
+        ['Mistake rate among checked', mistakeRate]
+    ];
+    container.innerHTML = cards.map(([label, value]) => `<div class="kpi-card"><div class="kpi-label">${label}</div>
+        <div class="kpi-value">${value}</div></div>`).join('');
 }
 
 function renderAutoSourceCharts(rows, hasMarket, hasHandoffs) {
@@ -1349,23 +1342,30 @@ function renderAutoSourceCharts(rows, hasMarket, hasHandoffs) {
     const container = document.getElementById('autoSourceCharts');
     if (!container.firstElementChild) {
         container.innerHTML = AUTO_SOURCES.map(source => `
-            <div class="dashboard-grid auto-source-row">
-                <div class="panel">
-                    <h2>${source} - Executions</h2>
-                    <p class="auto-source-empty" hidden>No executions in the selected range.</p>
-                    <div class="auto-source-plot"></div>
+            <div class="auto-source-row">
+                <div class="panel" style="margin-bottom:20px;">
+                    <h2>${source}</h2>
+                    <div class="kpi-grid auto-source-kpis"></div>
                 </div>
-                <div class="panel">
-                    <h2>${source} - Performance Table<span class="auto-source-selection"></span>
-                        <button type="button" class="auto-source-reset" style="margin-left:8px;" hidden>Reset</button>
-                    </h2>
-                    <div class="auto-source-table"></div>
+                <div class="dashboard-grid">
+                    <div class="panel">
+                        <h2>Executions</h2>
+                        <p class="auto-source-empty" hidden>No executions in the selected range.</p>
+                        <div class="auto-source-plot"></div>
+                    </div>
+                    <div class="panel">
+                        <h2>Performance table<span class="auto-source-selection"></span>
+                            <button type="button" class="auto-source-reset" style="margin-left:8px;" hidden>Reset</button>
+                        </h2>
+                        <div class="auto-source-table"></div>
+                    </div>
                 </div>
             </div>`).join('');
     }
 
     [...container.children].forEach((card, index) => {
         const sourceRows = rows.filter(row => row.source === AUTO_SOURCES[index]);
+        renderAutoSourceKpis(card.querySelector('.auto-source-kpis'), sourceRows, hasHandoffs);
         const chart = card.querySelector('.auto-source-plot');
         const table = card.querySelector('.auto-source-table');
         const reset = card.querySelector('.auto-source-reset');
