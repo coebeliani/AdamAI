@@ -616,22 +616,51 @@ body{padding-top:var(--design-total-header-height,76px)!important;}
         
 </section>
     </div> 
+<style>
+#tab-coverage .cov-card{background:white;border:1px solid #e6e2ed;border-radius:16px;padding:24px;max-width:1180px;margin:0 auto 20px;box-shadow:0 4px 18px #24164408}
+#tab-coverage .cov-title{font-size:26px;letter-spacing:-.6px;color:#31234d;margin:0 0 5px;text-transform:none}
+#tab-coverage .cov-toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:15px 0}
+#tab-coverage .cov-toolbar input,#tab-coverage .cov-toolbar select,#tab-coverage .cov-toolbar button{font:inherit;font-size:12px;padding:7px 10px;border:1px solid #ded9e8;border-radius:7px;background:white;color:#413752}
+#tab-coverage .cov-toolbar a{font-size:12px;color:#654398;text-decoration:none;margin-left:auto}
+#tab-coverage .cov-layout{display:grid;grid-template-columns:minmax(0,1fr) 205px;gap:18px;align-items:start}
+#tab-coverage .cov-table-wrap{overflow:auto;border:1px solid #e5dfed;border-radius:10px}
+#coverage-table{min-width:540px;table-layout:fixed;font-size:13px;border-collapse:collapse}
+#coverage-table th,#coverage-table td{padding:7px 10px;text-align:center;border-bottom:1px solid #ede9f2}
+#coverage-table thead th{background:#65448d;color:white;font-size:12px;font-weight:700;line-height:1.35;white-space:normal}
+#coverage-table th:first-child,#coverage-table td:first-child{text-align:left;width:39%}
+#coverage-table tbody td:first-child{font-weight:550;color:#342b43}
+#coverage-table tbody tr:not(.cov-group):hover td{background:#faf7ff}
+#coverage-table .cov-group th{background:#eee7f6;color:#604181;text-align:left;font-size:11px;text-transform:uppercase;letter-spacing:.07em;padding:8px 11px}
+#tab-coverage .cov-symbol{display:inline-flex;width:27px;height:25px;border-radius:6px;align-items:center;justify-content:center;vertical-align:middle;flex-shrink:0}
+#tab-coverage .cov-full{background:#28945b;color:white}
+#tab-coverage .cov-draft{background:#f7ce55;color:#614800}
+#tab-coverage .cov-none{background:#eef0f3;color:#7a8492}
+#tab-coverage .cov-legend{border:1px solid #e5dfed;border-radius:10px;padding:16px;background:#fcfaff}
+#tab-coverage .cov-legend h3{margin:0 0 14px;color:#493466;font-size:14px}
+#tab-coverage .cov-key{display:flex;gap:10px;align-items:flex-start;margin:0 0 17px;font-size:12px;color:#554b63;line-height:1.45}
+#tab-coverage .cov-key strong{display:block;color:#332943;margin-bottom:2px}
+@media(max-width:850px){#tab-coverage .cov-layout{grid-template-columns:minmax(0,1fr)}#tab-coverage .cov-legend{display:flex;gap:14px;flex-wrap:wrap}#tab-coverage .cov-legend h3{width:100%;margin:0}#tab-coverage .cov-key{flex:1;min-width:130px;margin:0}#tab-coverage .cov-card{padding:14px}#tab-coverage .cov-toolbar a{margin-left:0}}
+</style>
 <div id="tab-coverage" style="display:none">
-<div class="panel" style="margin-bottom:20px">
-<h2 style="font-size:20px;color:var(--text);text-transform:none">Automation Coverage</h2>
-<p style="color:#64748b">Current configured automation by topic and communication channel. Independent of reporting date filters.</p>
-<div class="controls" style="margin-bottom:16px">
+<div class="cov-card">
+<h2 class="cov-title">AI Automation – Current Topic Coverage</h2>
+<p style="color:#756b83;font-size:13px;margin:0">Adam AI · Coverage across communication channels</p>
+<div class="cov-toolbar">
 <input id="coverage-search" type="search" placeholder="Search topics" aria-label="Search topics">
 <select id="coverage-channel" aria-label="Channel"><option value="">All channels</option><option>Email</option><option>TnT</option><option>Auftrag Tickets</option><option>Tickets</option></select>
 <select id="coverage-filter" aria-label="Automation status"><option value="">All statuses</option><option>Fully Automated</option><option>Semi-Automated (Draft)</option><option>Not Covered</option></select>
-<button class="btn-primary" id="coverage-refresh">Refresh coverage</button>
-<a href="https://docs.google.com/spreadsheets/d/1w-nKjCSxIO_ueiVIw6NqP2YE_ECdLDG5uhB-Dwy-9eU/edit?gid=1256012248" target="_blank" rel="noopener noreferrer">Edit coverage in Sheets</a>
+<button id="coverage-refresh" type="button">↻ Refresh</button>
+<a href="https://docs.google.com/spreadsheets/d/1w-nKjCSxIO_ueiVIw6NqP2YE_ECdLDG5uhB-Dwy-9eU/edit?gid=1256012248" target="_blank" rel="noopener noreferrer">Edit in Google Sheets ↗</a>
 </div>
-<div id="coverage-message" role="status" style="margin:12px 0;color:#64748b"></div>
-<div id="coverage-kpis" class="kpi-grid" style="grid-template-columns:repeat(auto-fit,minmax(140px,1fr))"></div>
-<p style="font-size:12px"><span style="color:#047857">● Fully automated</span> &nbsp; <span style="color:#92400e">● Draft review</span> &nbsp; <span style="color:#64748b">● Not covered</span></p>
-<div style="overflow-x:auto"><table id="coverage-table" aria-label="Automation coverage matrix"></table></div>
-<p style="font-size:12px;color:#64748b">Fully automated processes may result in handoffs requiring manual intervention. This matrix describes configured coverage, not observed success rates.</p>
+<div id="coverage-message" role="status" style="margin:8px 0;color:#756b83;font-size:11px"></div>
+<div class="cov-layout">
+<div class="cov-table-wrap"><table id="coverage-table" aria-label="Automation coverage matrix"></table></div>
+<aside class="cov-legend"><h3>Automation status</h3>
+<div class="cov-key"><span class="cov-symbol cov-full" aria-hidden="true">✓</span><div><strong>Fully automated</strong>AI handles the process automatically.</div></div>
+<div class="cov-key"><span class="cov-symbol cov-draft" aria-hidden="true">✎</span><div><strong>Semi-automated</strong>AI generates a draft for review.</div></div>
+<div class="cov-key"><span class="cov-symbol cov-none" aria-hidden="true">–</span><div><strong>Not covered</strong>No automation currently listed.</div></div>
+</aside>
+</div>
 </div></div>
 <div id="tab-handoffs" class="tab-content" style="display:none;">
     <div class="panel">
@@ -4574,22 +4603,20 @@ const coverageURL=CSV_URL.replace('gid=952399576','gid=1256012248');
 let coverageRows=[],coverageLast=null,coverageLoading=false,coverageError='';
 function coverageNode(tag,text,parent){const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(parent)parent.appendChild(n);return n;}
 function renderCoverage(){
- const table=document.getElementById('coverage-table'),kpis=document.getElementById('coverage-kpis');
+ const table=document.getElementById('coverage-table');
  const query=document.getElementById('coverage-search').value.trim().toLowerCase(),channel=document.getElementById('coverage-channel').value,filter=document.getElementById('coverage-filter').value;
  const channels=channel?[channel]:coverageChannels;
- table.replaceChildren();kpis.replaceChildren();
+ table.replaceChildren();
  if(!coverageRows.length)return;
  const visible=coverageRows.filter(r=>r.Topic.toLowerCase().includes(query)&&(!filter||channels.some(ch=>r[ch]===filter)));
- const counts=coverageStatuses.map(s=>coverageRows.reduce((n,r)=>n+coverageChannels.filter(ch=>r[ch]===s).length,0));
- [['Topics',coverageRows.length],['Fully automated',counts[0]],['Draft',counts[1]],['Not covered',counts[2]]].forEach(([label,value])=>{const box=coverageNode('div',undefined,kpis);box.className='kpi-card';coverageNode('div',label,box).className='kpi-label';coverageNode('div',String(value),box).className='kpi-value';});
  const head=coverageNode('thead',undefined,table),hr=coverageNode('tr',undefined,head);
  ['Topic',...channels].forEach(v=>coverageNode('th',v,hr));
  const body=coverageNode('tbody',undefined,table);
  for(const group of [...new Set(visible.map(r=>r.Category))]){
-  const gr=coverageNode('tr',undefined,body),gh=coverageNode('th',group,gr);gh.colSpan=channels.length+1;gh.scope='rowgroup';gh.style.background='#e2e8f0';
+  const gr=coverageNode('tr',undefined,body),gh=coverageNode('th',group,gr);gh.colSpan=channels.length+1;gh.scope='rowgroup';gr.className='cov-group';
   for(const row of visible.filter(r=>r.Category===group)){
    const tr=coverageNode('tr',undefined,body);coverageNode('td',row.Topic,tr);
-   channels.forEach(ch=>{const td=coverageNode('td',undefined,tr),s=row[ch],badge=coverageNode('span',s,td);badge.style.cssText='display:inline-block;padding:6px 9px;border-radius:6px;font-weight:700;white-space:nowrap;';const colors=s===coverageStatuses[0]?['#dcfce7','#166534']:s===coverageStatuses[1]?['#fef3c7','#92400e']:s===coverageStatuses[2]?['#f1f5f9','#475569']:['#fee2e2','#991b1b'];badge.style.background=colors[0];badge.style.color=colors[1];});
+   channels.forEach(ch=>{const td=coverageNode('td',undefined,tr),s=row[ch],i=coverageStatuses.indexOf(s),badge=coverageNode('span',['✓','✎','–'][i]||'?',td);badge.className='cov-symbol '+(['cov-full','cov-draft','cov-none'][i]||'cov-none');badge.title=s;badge.setAttribute('role','img');badge.setAttribute('aria-label',s);});
   }
  }
  if(!visible.length){const td=coverageNode('td','No matching topics.',coverageNode('tr',undefined,body));td.colSpan=channels.length+1;}
