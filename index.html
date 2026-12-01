@@ -391,6 +391,7 @@ body{padding-top:var(--design-total-header-height,76px)!important;}
 
     <div class="nav-tabs"> 
     <button id="btn-tab-main" class="nav-btn active" onclick="switchTab('main')">📊 Main Dashboard</button> 
+    <button id="btn-tab-coverage" class="nav-btn" onclick="switchTab('coverage')">Automation Coverage</button>
     <button id="btn-tab-handoffs" class="nav-btn" onclick="switchTab('handoffs')">Handoff Reasons</button>
     <button id="btn-tab-legacy-automation" class="nav-btn" onclick="switchTab('legacy-automation')">Legacy Automation</button>
     <button id="btn-tab-volume" class="nav-btn" onclick="switchTab('volume')">📏 Volume</button>
@@ -615,6 +616,23 @@ body{padding-top:var(--design-total-header-height,76px)!important;}
         
 </section>
     </div> 
+<div id="tab-coverage" style="display:none">
+<div class="panel" style="margin-bottom:20px">
+<h2 style="font-size:20px;color:var(--text);text-transform:none">Automation Coverage</h2>
+<p style="color:#64748b">Current configured automation by topic and communication channel. Independent of reporting date filters.</p>
+<div class="controls" style="margin-bottom:16px">
+<input id="coverage-search" type="search" placeholder="Search topics" aria-label="Search topics">
+<select id="coverage-channel" aria-label="Channel"><option value="">All channels</option><option>Email</option><option>TnT</option><option>Auftrag Tickets</option><option>Tickets</option></select>
+<select id="coverage-filter" aria-label="Automation status"><option value="">All statuses</option><option>Fully Automated</option><option>Semi-Automated (Draft)</option><option>Not Covered</option></select>
+<button class="btn-primary" id="coverage-refresh">Refresh coverage</button>
+<a href="https://docs.google.com/spreadsheets/d/1w-nKjCSxIO_ueiVIw6NqP2YE_ECdLDG5uhB-Dwy-9eU/edit?gid=1256012248" target="_blank" rel="noopener noreferrer">Edit coverage in Sheets</a>
+</div>
+<div id="coverage-message" role="status" style="margin:12px 0;color:#64748b"></div>
+<div id="coverage-kpis" class="kpi-grid" style="grid-template-columns:repeat(auto-fit,minmax(140px,1fr))"></div>
+<p style="font-size:12px"><span style="color:#047857">● Fully automated</span> &nbsp; <span style="color:#92400e">● Draft review</span> &nbsp; <span style="color:#64748b">● Not covered</span></p>
+<div style="overflow-x:auto"><table id="coverage-table" aria-label="Automation coverage matrix"></table></div>
+<p style="font-size:12px;color:#64748b">Fully automated processes may result in handoffs requiring manual intervention. This matrix describes configured coverage, not observed success rates.</p>
+</div></div>
 <div id="tab-handoffs" class="tab-content" style="display:none;">
     <div class="panel">
         <h2>Handoff reasons<span id="handoffReasonSelection"></span>
@@ -1033,7 +1051,9 @@ window.onload = () => {
     }, 500);
 };
 
-function switchTab(tab) { 
+function switchTab(tab) {
+    document.getElementById('tab-coverage').style.display = tab === 'coverage' ? 'block' : 'none';
+    if (tab === 'coverage') loadCoverage(); 
     document.getElementById('tab-main').style.display = tab === 'main' ? 'block' : 'none';
     document.getElementById('tab-handoffs').style.display = tab === 'handoffs' ? 'block' : 'none';
     document.getElementById('tab-legacy-automation').style.display = tab === 'legacy-automation' ? 'block' : 'none';
@@ -4545,6 +4565,53 @@ function keepAlertAboveDesignNav() {
 }
 document.addEventListener('DOMContentLoaded',keepAlertAboveDesignNav);
 document.addEventListener('DOMContentLoaded',initializeDesignNav);
+</script>
+
+<script>
+const coverageChannels=['Email','TnT','Auftrag Tickets','Tickets'];
+const coverageStatuses=['Fully Automated','Semi-Automated (Draft)','Not Covered'];
+const coverageURL=CSV_URL.replace('gid=952399576','gid=1256012248');
+let coverageRows=[],coverageLast=null,coverageLoading=false,coverageError='';
+function coverageNode(tag,text,parent){const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(parent)parent.appendChild(n);return n;}
+function renderCoverage(){
+ const table=document.getElementById('coverage-table'),kpis=document.getElementById('coverage-kpis');
+ const query=document.getElementById('coverage-search').value.trim().toLowerCase(),channel=document.getElementById('coverage-channel').value,filter=document.getElementById('coverage-filter').value;
+ const channels=channel?[channel]:coverageChannels;
+ table.replaceChildren();kpis.replaceChildren();
+ if(!coverageRows.length)return;
+ const visible=coverageRows.filter(r=>r.Topic.toLowerCase().includes(query)&&(!filter||channels.some(ch=>r[ch]===filter)));
+ const counts=coverageStatuses.map(s=>coverageRows.reduce((n,r)=>n+coverageChannels.filter(ch=>r[ch]===s).length,0));
+ [['Topics',coverageRows.length],['Fully automated',counts[0]],['Draft',counts[1]],['Not covered',counts[2]]].forEach(([label,value])=>{const box=coverageNode('div',undefined,kpis);box.className='kpi-card';coverageNode('div',label,box).className='kpi-label';coverageNode('div',String(value),box).className='kpi-value';});
+ const head=coverageNode('thead',undefined,table),hr=coverageNode('tr',undefined,head);
+ ['Topic',...channels].forEach(v=>coverageNode('th',v,hr));
+ const body=coverageNode('tbody',undefined,table);
+ for(const group of [...new Set(visible.map(r=>r.Category))]){
+  const gr=coverageNode('tr',undefined,body),gh=coverageNode('th',group,gr);gh.colSpan=channels.length+1;gh.scope='rowgroup';gh.style.background='#e2e8f0';
+  for(const row of visible.filter(r=>r.Category===group)){
+   const tr=coverageNode('tr',undefined,body);coverageNode('td',row.Topic,tr);
+   channels.forEach(ch=>{const td=coverageNode('td',undefined,tr),s=row[ch],badge=coverageNode('span',s,td);badge.style.cssText='display:inline-block;padding:6px 9px;border-radius:6px;font-weight:700;white-space:nowrap;';const colors=s===coverageStatuses[0]?['#dcfce7','#166534']:s===coverageStatuses[1]?['#fef3c7','#92400e']:s===coverageStatuses[2]?['#f1f5f9','#475569']:['#fee2e2','#991b1b'];badge.style.background=colors[0];badge.style.color=colors[1];});
+  }
+ }
+ if(!visible.length){const td=coverageNode('td','No matching topics.',coverageNode('tr',undefined,body));td.colSpan=channels.length+1;}
+}
+function loadCoverage(){
+ if(coverageLoading)return;coverageLoading=true;
+ const message=document.getElementById('coverage-message');message.textContent='Loading coverage…';
+ function fail(reason){coverageLoading=false;coverageError=reason;message.textContent='Unable to synchronize coverage: '+reason+(coverageLast?' Showing last successful data from '+coverageLast.toLocaleString()+'.':'');}
+ Papa.parse(coverageURL+'&t='+Date.now(),{download:true,header:true,skipEmptyLines:'greedy',transformHeader:h=>h.trim().replace(/^\uFEFF/,''),complete:result=>{
+  const required=['Category','Topic',...coverageChannels];
+  if(!required.every(h=>result.meta.fields?.includes(h))){fail('Worksheet CSV is unavailable or has unexpected headers. Check publication of the Automation status tab.');return;}
+  if(result.errors.length){fail('CSV parsing failed. Check the worksheet format.');return;}
+  const rows=result.data.filter(r=>String(r.Topic||'').trim()).map(r=>Object.fromEntries(required.map(h=>[h,String(r[h]||'').trim()])));
+  if(!rows.length||rows.some(r=>!r.Category||coverageChannels.some(ch=>!coverageStatuses.includes(r[ch])))){fail('No valid topics or an invalid status was found. Check the worksheet dropdowns.');return;}
+  coverageRows=rows;coverageLast=new Date();coverageLoading=false;coverageError='';message.textContent='Last synchronized: '+coverageLast.toLocaleString();renderCoverage();
+ },error:()=>fail('The CSV endpoint could not be reached.')});
+}
+document.getElementById('coverage-search').addEventListener('input',renderCoverage);
+document.getElementById('coverage-channel').addEventListener('change',renderCoverage);
+document.getElementById('coverage-filter').addEventListener('change',renderCoverage);
+document.getElementById('coverage-refresh').addEventListener('click',loadCoverage);
+setInterval(()=>{if(document.getElementById('tab-coverage').style.display!=='none')loadCoverage();},600000);
 </script>
 </body> 
 </html>
