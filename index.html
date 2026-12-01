@@ -391,6 +391,7 @@ body{padding-top:var(--design-total-header-height,76px)!important;}
 
     <div class="nav-tabs"> 
     <button id="btn-tab-main" class="nav-btn active" onclick="switchTab('main')">📊 Main Dashboard</button> 
+    <button id="btn-tab-handoffs" class="nav-btn" onclick="switchTab('handoffs')">Handoff Reasons</button>
     <button id="btn-tab-legacy-automation" class="nav-btn" onclick="switchTab('legacy-automation')">Legacy Automation</button>
     <button id="btn-tab-volume" class="nav-btn" onclick="switchTab('volume')">📏 Volume</button>
     <button id="btn-tab-errors" class="nav-btn" onclick="switchTab('errors')">🚨 Issues Details</button>
@@ -613,6 +614,25 @@ body{padding-top:var(--design-total-header-height,76px)!important;}
         
 </section>
     </div> 
+<div id="tab-handoffs" class="tab-content" style="display:none;">
+    <div class="panel">
+        <h2>Handoff reasons<span id="handoffReasonSelection"></span>
+            <button id="handoffReasonReset" type="button" onclick="resetHandoffReasons()" hidden>Reset</button>
+        </h2>
+        <label for="handoffReasonSource">Source</label>
+        <select id="handoffReasonSource" onchange="resetHandoffReasons()">
+            <option value="">All Auto tabs</option>
+            <option>Auto A-TnT</option>
+            <option>Auto TnT</option>
+            <option>Auto Emails</option>
+        </select>
+        <p id="handoffReasonStatus" role="status">Loading handoff reasons…</p>
+        <div class="dashboard-grid" style="margin-top:16px;">
+            <div id="handoffReasonChart" style="min-width:0;"></div>
+            <div id="handoffReasonTable" style="min-width:0;"></div>
+        </div>
+    </div>
+</div>
 <div id="tab-legacy-automation" class="tab-content" style="display:none;">
     <div class="dashboard-grid">
         <div class="panel" style="min-width:0;">
@@ -915,6 +935,8 @@ let autoSummaryRequestId = 0;
 const TARGET_PCT = 95; 
 let RAW_DATA = []; 
 let legacySelectedModeAvailable = false;
+let handoffReasonRows = null;
+let selectedHandoffReason = '';
 let RAW_LOGS = [];
 const MONITORING_TYPES = [
     'CONTROL',
@@ -1012,6 +1034,7 @@ window.onload = () => {
 
 function switchTab(tab) { 
     document.getElementById('tab-main').style.display = tab === 'main' ? 'block' : 'none';
+    document.getElementById('tab-handoffs').style.display = tab === 'handoffs' ? 'block' : 'none';
     document.getElementById('tab-legacy-automation').style.display = tab === 'legacy-automation' ? 'block' : 'none';
 document.getElementById('tab-volume').style.display = tab === 'volume' ? 'block' : 'none';
 document.getElementById('tab-errors').style.display = tab === 'errors' ? 'block' : 'none'; 
@@ -1054,11 +1077,12 @@ document.getElementById('tab-errors').style.display = tab === 'errors' ? 'block'
             });
         });
     }
+    if (tab === 'handoffs') renderHandoffReasons();
 }
 
 function setRange(type) { 
-    const to = new Date(); 
-    let from = new Date(); 
+    let to = new Date();
+    let from = new Date(to);
 
     document.querySelectorAll('.controls .btn-outline').forEach(b => b.classList.remove('active')); 
 
@@ -1066,16 +1090,16 @@ function setRange(type) {
         document.getElementById('btnToday').classList.add('active'); 
     } 
     else if(type === '7') { 
-        from.setDate(to.getDate() - 7); 
+        from.setDate(to.getDate() - 6);
         document.getElementById('btn7').classList.add('active'); 
     } 
     else if(type === '30') { 
-        from.setDate(to.getDate() - 30); 
+        from.setDate(to.getDate() - 29);
         document.getElementById('btn30').classList.add('active'); 
     } 
     else if(type === 'lastMonth') { 
         from = new Date(to.getFullYear(), to.getMonth() - 1, 1); 
-        document.getElementById('dateTo').value = new Date(to.getFullYear(), to.getMonth(), 0).toISOString().split('T')[0]; 
+        to = new Date(to.getFullYear(), to.getMonth(), 0);
         document.getElementById('btnLM').classList.add('active'); 
     } 
     else if(type === '2026') { 
@@ -1083,15 +1107,10 @@ function setRange(type) {
         document.getElementById('btn2026').classList.add('active'); 
     } 
 
-    const offset = to.getTimezoneOffset() * 60000;
-    const localFrom = new Date(from.getTime() - offset).toISOString().split('T')[0];
-    const localTo = new Date(to.getTime() - offset).toISOString().split('T')[0];
+    const localDay = date => new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().split('T')[0];
 
-    document.getElementById('dateFrom').value = localFrom; 
-
-    if(type !== 'lastMonth') {
-        document.getElementById('dateTo').value = localTo;
-    }
+    document.getElementById('dateFrom').value = localDay(from);
+    document.getElementById('dateTo').value = localDay(to);
 
     applyFilters();
 } 
@@ -1121,6 +1140,7 @@ function fetchData(options = {}) {
                     console.warn('CSV parse warnings:', results.errors);
                 }
 
+                handoffReasonRows = parseHandoffReasons(results);
                 RAW_DATA = results.data.map((row, index) => { 
 
                 const rawDate = row.Data ?? row.data ?? row.Date ?? row["Data "] ?? row[" Date"] ?? null;
@@ -1213,7 +1233,7 @@ return {
                         `${marketNorm || "NO_MARKET"}|` +
                         `${rawDate || "NO_DATE"}`
                 };
-            }); 
+            }).filter(row => row.rawDate || !row.rawRow['Handoff day'] || row.rawRow.SourceSheet);
             
 legacySelectedModeAvailable = results.meta.fields.includes('Selected Mode');
 applyFilters();
@@ -1309,6 +1329,83 @@ function fetchAutoSummary(ts) {
     });
 }
 
+function parseHandoffReasons(results) {
+    const columns = ['Handoff day', 'Handoff source', 'Handoff market', 'Handoff reason', 'Handoff count'];
+    if (!columns.every(column => results.meta.fields.includes(column))) return null;
+    const rows = results.data.filter(row => row['Handoff day']).map(row => ({
+        day: row['Handoff day'], source: row['Handoff source'], market: row['Handoff market'],
+        reason: row['Handoff reason'], count: Number(row['Handoff count'])
+    }));
+    return rows.every(({day, source, market, reason, count}) => /^\d{4}-\d{2}-\d{2}$/.test(day) &&
+        AUTO_SOURCES.includes(source) && market && reason && Number.isSafeInteger(count) && count > 0) ? rows : null;
+}
+
+function resetHandoffReasons() {
+    selectedHandoffReason = '';
+    renderHandoffReasons();
+}
+
+function renderHandoffReasons() {
+    const chart = document.getElementById('handoffReasonChart');
+    const table = document.getElementById('handoffReasonTable');
+    const status = document.getElementById('handoffReasonStatus');
+    const from = document.getElementById('dateFrom').value;
+    const to = document.getElementById('dateTo').value;
+    const source = document.getElementById('handoffReasonSource').value;
+    const rows = (handoffReasonRows ?? []).filter(row =>
+        (!from || row.day >= from) && (!to || row.day <= to) && (!source || row.source === source));
+    if (!rows.some(row => row.reason === selectedHandoffReason)) selectedHandoffReason = '';
+    const reason = selectedHandoffReason;
+    document.getElementById('handoffReasonSelection').textContent = reason ? ' / ' + reason : '';
+    document.getElementById('handoffReasonReset').hidden = !reason;
+    status.textContent = handoffReasonRows === null ? 'Handoff reason data is unavailable.' :
+        rows.length ? '' : 'No handoffs in the selected date range.';
+    if (!rows.length) {
+        if (chart.data) Plotly.purge(chart);
+        delete chart.dataset.handoffHandler;
+        table.textContent = '';
+        return;
+    }
+
+    const counts = new Map();
+    for (const row of rows) {
+        if (reason && row.reason !== reason) continue;
+        const label = reason ? row.market : row.reason;
+        counts.set(label, (counts.get(label) ?? 0) + row.count);
+    }
+    const sorted = [...counts].sort(([a, first], [b, second]) => second - first || a.localeCompare(b));
+    const total = sorted.reduce((sum, [, count]) => sum + count, 0);
+    const selectReason = label => {
+        if (reason || !counts.has(label)) return;
+        selectedHandoffReason = label;
+        renderHandoffReasons();
+    };
+    table.innerHTML = `<div style="overflow-x:auto;"><table class="design-compare-table">
+        <thead><tr><th>${reason ? 'Market' : 'Reason'}</th><th>Handoffs</th><th>Share</th></tr></thead>
+        <tbody>${sorted.map(([label, count], index) => `<tr>
+            <td>${reason ? escapeHTML(label) :
+                `<button class="auto-source-flow" type="button" data-reason-index="${index}">${escapeHTML(label)}</button>`}</td>
+            <td>${count.toLocaleString()}</td><td>${formatAutoRate(count, total)}</td></tr>`).join('')}</tbody>
+        <tfoot><tr><th>Total</th><td>${total.toLocaleString()}</td><td>100%</td></tr></tfoot></table></div>`;
+    table.onclick = event => {
+        const button = event.target.closest('button[data-reason-index]');
+        if (button) selectReason(sorted[Number(button.dataset.reasonIndex)][0]);
+    };
+    chart.onHandoffClick = selectReason;
+    chart.style.height = Math.max(260, sorted.length * 27 + 65) + 'px';
+    Plotly.react(chart, [{
+        type: 'bar', orientation: 'h', marker: {color: '#f59e0b'},
+        x: sorted.map(([, count]) => count), y: sorted.map(([label]) => escapeHTML(label)),
+        customdata: sorted.map(([label, count]) => [label, formatAutoRate(count, total)]),
+        hovertemplate: '<b>%{y}</b><br>Handoffs: %{x:,}<br>Share: %{customdata[1]}<extra></extra>'
+    }], {margin: {t: 10, r: 20, b: 48, l: 35}, xaxis: {title: 'Handoffs', rangemode: 'tozero'},
+        yaxis: {type: 'category', autorange: 'reversed', automargin: true}}, {responsive: true}).then(() => {
+        if (chart.dataset.handoffHandler || !chart.data) return;
+        chart.on('plotly_click', event => chart.onHandoffClick(event.points[0]?.customdata?.[0]));
+        chart.dataset.handoffHandler = 'true';
+    });
+}
+
 function renderAutoReports() {
     const volumeEl = document.getElementById('autoVolumeSummary');
     const from = document.getElementById('dateFrom').value;
@@ -1340,7 +1437,7 @@ function renderAutoReports() {
 function renderCombinedReporting(legacyRows, autoRows) {
     const categories = new Map(['Email', 'TnT', 'Tickets', 'Auftrag Tickets'].map(label =>
         [label, {volume: 0, checked: 0, successful: 0, rateBase: 0}]));
-    const autoCategories = {'Auto Emails': 'Email', 'Auto TnT': 'TnT', 'Auto A-TnT': 'TnT'};
+    const autoCategories = {'Auto Emails': 'Email', 'Auto TnT': 'TnT', 'Auto A-TnT': 'Auftrag Tickets'};
     const daily = new Map();
     const markets = new Map();
     let legacyAutomated = 0;
@@ -1914,6 +2011,7 @@ function mergeStats(...statsList) {
 }
 function applyFilters() { 
     renderAutoReports();
+    if (document.getElementById('tab-handoffs').style.display === 'block') renderHandoffReasons();
 
     const fromInput = document.getElementById('dateFrom').value; 
     const toInput = document.getElementById('dateTo').value; 
