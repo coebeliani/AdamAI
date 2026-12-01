@@ -421,7 +421,8 @@ body{padding-top:var(--design-total-header-height,76px)!important;}
     
 <div class="panel design-comparison">
     <h2>Performance across reporting categories</h2>
-    <p class="design-help">Volume includes legacy cases and Auto executions. Checked counts recorded reviews. Success rates use checked legacy cases and all Auto executions, which count as successful unless a mistake was recorded.</p>
+    <p class="design-help">Volume includes legacy cases and Auto messages sent. Success rates use checked legacy cases and Auto messages sent, which count as successful unless a mistake was recorded. Handoffs are excluded.</p>
+    <p id="designComparisonStatus" class="design-help" role="status" hidden></p>
     <div id="designComparison"></div>
 </div>
 <div class="panel" style="margin-top:20px;margin-bottom:20px;">
@@ -1332,9 +1333,12 @@ function fetchAutoSummary(ts) {
 function parseHandoffReasons(results) {
     const columns = ['Handoff day', 'Handoff source', 'Handoff market', 'Handoff reason', 'Handoff count'];
     if (!columns.every(column => results.meta.fields.includes(column))) return null;
+    const hasReviewCounts = ['Checked handoffs', 'Handoff mistakes'].every(column => results.meta.fields.includes(column));
     const rows = results.data.filter(row => row['Handoff day']).map(row => ({
         day: row['Handoff day'], source: row['Handoff source'], market: row['Handoff market'],
-        reason: row['Handoff reason'], count: Number(row['Handoff count'])
+        reason: row['Handoff reason'], count: Number(row['Handoff count']),
+        checked: hasReviewCounts && String(row['Checked handoffs'] ?? '').trim() ? Number(row['Checked handoffs']) : null,
+        mistakes: hasReviewCounts && String(row['Handoff mistakes'] ?? '').trim() ? Number(row['Handoff mistakes']) : null
     }));
     return rows.every(({day, source, market, reason, count}) => /^\d{4}-\d{2}-\d{2}$/.test(day) &&
         AUTO_SOURCES.includes(source) && market && reason && Number.isSafeInteger(count) && count > 0) ? rows : null;
@@ -1412,7 +1416,8 @@ function renderAutoReports() {
     const to = document.getElementById('dateTo').value;
     const inRange = (autoSummary ?? []).filter(row => (!from || row.day >= from) && (!to || row.day <= to));
     const legacyRows = RAW_DATA.filter(row => row.isoDate && (!from || row.isoDate >= from) && (!to || row.isoDate <= to));
-    renderCombinedReporting(legacyRows, inRange);
+    const handoffs = (handoffReasonRows ?? []).filter(row => (!from || row.day >= from) && (!to || row.day <= to));
+    renderCombinedReporting(legacyRows, inRange, handoffs);
 
     if (!autoSummary) {
         const message = autoSummaryFailed ? 'Auto tab summary is unavailable.' : 'Loading Auto tab summary…';
@@ -1434,9 +1439,9 @@ function renderAutoReports() {
         'No executions in the selected range.');
 }
 
-function renderCombinedReporting(legacyRows, autoRows) {
+function renderCombinedReporting(legacyRows, autoRows, handoffRows) {
     const categories = new Map(['Email', 'TnT', 'Tickets', 'Auftrag Tickets'].map(label =>
-        [label, {volume: 0, checked: 0, successful: 0, rateBase: 0}]));
+        [label, {volume: 0, checked: 0, successful: 0, rateBase: 0, qualityAvailable: true}]));
     const autoCategories = {'Auto Emails': 'Email', 'Auto TnT': 'TnT', 'Auto A-TnT': 'Auftrag Tickets'};
     const daily = new Map();
     const markets = new Map();
@@ -1444,6 +1449,17 @@ function renderCombinedReporting(legacyRows, autoRows) {
     let draft = 0;
     let messagesSent = 0;
     const hasHandoffs = autoSummary?.length > 0 && autoSummary[0].handoffs !== null;
+    const reviewsByDayAndSource = new Map();
+    for (const {day, source, count, checked, mistakes} of handoffRows) {
+        const key = day + '|' + source;
+        const totals = reviewsByDayAndSource.get(key) ?? {count: 0, checked: 0, mistakes: 0, valid: true};
+        totals.count += count;
+        totals.checked += checked ?? 0;
+        totals.mistakes += mistakes ?? 0;
+        totals.valid &&= Number.isSafeInteger(checked) && checked >= 0 && checked <= count &&
+            Number.isSafeInteger(mistakes) && mistakes >= 0 && mistakes <= checked;
+        reviewsByDayAndSource.set(key, totals);
+    }
 
     function addVolume(day, market, count) {
         daily.set(day, (daily.get(day) ?? 0) + count);
@@ -1466,20 +1482,45 @@ function renderCombinedReporting(legacyRows, autoRows) {
         if (row.SelectedMode === 'Draft') draft++;
         addVolume(row.isoDate, row.Market, 1);
     }
+    const autoByDayAndSource = new Map();
     for (const row of autoRows) {
         const category = categories.get(autoCategories[row.source]);
-        const {checked, mistakes} = autoPerformanceMetrics(row);
-        category.volume += row.executions;
-        category.checked += checked;
-        category.successful += row.executions - mistakes;
-        category.rateBase += row.executions;
-        if (hasHandoffs) {
-            const sent = row.executions - row.handoffs;
-            messagesSent += sent;
-            addVolume(row.day, row.market, sent);
+        if (!hasHandoffs) {
+            category.qualityAvailable = false;
+            continue;
         }
+        const sent = row.executions - row.handoffs;
+        category.volume += sent;
+        messagesSent += sent;
+        addVolume(row.day, row.market, sent);
+
+        const key = row.day + '|' + row.source;
+        const totals = autoByDayAndSource.get(key) ?? {category, sent: 0, handoffs: 0, checked: 0, mistakes: 0};
+        const {checked, mistakes} = autoPerformanceMetrics(row);
+        totals.sent += sent;
+        totals.handoffs += row.handoffs;
+        totals.checked += checked;
+        totals.mistakes += mistakes;
+        autoByDayAndSource.set(key, totals);
+    }
+    for (const [key, {category, sent, handoffs, checked, mistakes}] of autoByDayAndSource) {
+        const reviews = reviewsByDayAndSource.get(key);
+        const sentChecked = checked - (reviews?.checked ?? 0);
+        const sentMistakes = mistakes - (reviews?.mistakes ?? 0);
+        if ((reviews?.count ?? 0) !== handoffs || (handoffs && !reviews?.valid) ||
+            sentChecked < 0 || sentChecked > sent || sentMistakes < 0 || sentMistakes > sentChecked) {
+            category.qualityAvailable = false;
+            continue;
+        }
+        category.checked += sentChecked;
+        category.successful += sent - sentMistakes;
+        category.rateBase += sent;
     }
     renderDesignComparison(categories);
+    const comparisonStatus = document.getElementById('designComparisonStatus');
+    comparisonStatus.textContent = [...categories.values()].some(category => !category.qualityAvailable)
+        ? 'Some review totals are unavailable while the Auto and handoff feeds reconcile.' : '';
+    comparisonStatus.hidden = !comparisonStatus.textContent;
 
     document.getElementById('automationMixStatus').textContent = [
         autoSummaryFailed ? (autoSummary ? 'Showing the last loaded Auto data.' : 'Auto data is unavailable.') : '',
@@ -4461,12 +4502,13 @@ function jumpToDesignSection(section) {
     }
 }
 function renderDesignComparison(categories) {
-    const cells = [...categories].map(([label, {volume, checked, successful, rateBase}]) => {
-        const rate = rateBase ? 100 * successful / rateBase : 0;
+    const cells = [...categories].map(([label, {volume, checked, successful, rateBase, qualityAvailable}]) => {
+        const rate = qualityAvailable && rateBase ? 100 * successful / rateBase : 0;
         const tint = rate >= 95 ? '#10b981' : rate >= 90 ? '#f59e0b' : '#ef4444';
-        const counts = [volume, checked, successful].map(count => count.toLocaleString());
+        const counts = [volume.toLocaleString(), ...[checked, successful].map(count =>
+            qualityAvailable ? count.toLocaleString() : '—')];
         return `<tr><td><strong>${escapeHTML(label)}</strong></td>${counts.map(count => `<td>${count}</td>`).join('')}
-            <td><strong>${rateBase ? rate.toFixed(1) + '%' : '—'}</strong></td>
+            <td><strong>${qualityAvailable && rateBase ? rate.toFixed(1) + '%' : '—'}</strong></td>
             <td style="width:24%"><div class="design-rate-track"><div class="design-rate-fill" style="width:${rate}%;background:${tint}"></div></div></td></tr>`;
     });
     document.getElementById('designComparison').innerHTML = `<div style="overflow-x:auto"><table class="design-compare-table">
