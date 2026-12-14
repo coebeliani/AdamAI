@@ -4611,7 +4611,6 @@ document.addEventListener('DOMContentLoaded',initializeDesignNav);
 const coverageChannels=['Email','TnT','Auftrag Tickets','Tickets'];
 const coverageStatuses=['Fully Automated','Semi-Automated (Draft)','Not Covered'];
 const coverageURL=CSV_URL.replace('gid=952399576','gid=1256012248');
-const coverageOtherURL=CSV_URL.replace('gid=952399576','gid=1350679626');
 let coverageRows=[],coverageLast=null,coverageLoading=false,coverageError='';
 function coverageNode(tag,text,parent){const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(parent)parent.appendChild(n);return n;}
 function coverageBadge(parent,status){
@@ -4644,25 +4643,18 @@ function renderCoverage(){
  other.forEach(row=>{const tr=coverageNode('tr',undefined,otherBody);coverageNode('td',row.Topic,tr);const td=coverageNode('td',undefined,tr);coverageBadge(td,row.Status);});
  if(!other.length){const tr=coverageNode('tr',undefined,otherBody),td=coverageNode('td','No other topics listed.',tr);td.colSpan=2;}
 }
-function parseCoverageCsv(url){
- return new Promise(resolve=>Papa.parse(url+'&t='+Date.now(),{download:true,header:true,skipEmptyLines:'greedy',transformHeader:h=>h.trim().replace(/^\uFEFF/,''),complete:resolve,error:error=>resolve({errors:[error],data:[],meta:{fields:[]}})}));
-}
-async function loadCoverage(){
+function loadCoverage(){
  if(coverageLoading)return;coverageLoading=true;
  const message=document.getElementById('coverage-message');message.textContent='Loading coverage…';
  function fail(reason){coverageLoading=false;coverageError=reason;message.textContent='Unable to synchronize coverage: '+reason+(coverageLast?' Showing last successful data from '+coverageLast.toLocaleString()+'.':'');}
- try{
-  const [mainResult,otherResult]=await Promise.all([parseCoverageCsv(coverageURL),parseCoverageCsv(coverageOtherURL)]);
-  const mainHeaders=['Category','Topic',...coverageChannels],otherHeaders=['Category','Topic','Automation Status'];
-  if(!mainHeaders.every(h=>mainResult.meta.fields?.includes(h))){fail('The Automation status worksheet is unavailable or has unexpected headers.');return;}
-  if(!otherHeaders.every(h=>otherResult.meta.fields?.includes(h))){fail('The Automation Other worksheet is not published as CSV yet. Please publish that tab to the web.');return;}
-  if(mainResult.errors.length||otherResult.errors.length){fail('CSV parsing failed. Check that both automation worksheets are published and formatted correctly.');return;}
-  const mainRows=mainResult.data.filter(r=>String(r.Topic||'').trim()).map(r=>Object.fromEntries(mainHeaders.map(h=>[h,String(r[h]||'').trim()])));
-  const otherRows=otherResult.data.filter(r=>String(r.Topic||'').trim()).map(r=>({Category:'Other',Topic:String(r.Topic||'').trim(),Status:String(r['Automation Status']||'').trim()}));
-  if(!mainRows.length||mainRows.some(r=>!r.Category||coverageChannels.some(ch=>!coverageStatuses.includes(r[ch])))){fail('The main automation worksheet contains an invalid category or status.');return;}
-  if(otherRows.some(r=>!coverageStatuses.includes(r.Status))){fail('The Other worksheet contains an invalid automation status. Please use its status dropdown.');return;}
-  coverageRows=[...mainRows,...otherRows];coverageLast=new Date();coverageLoading=false;coverageError='';message.textContent='Last synchronized: '+coverageLast.toLocaleString();renderCoverage();
- }catch(error){fail('The published worksheets could not be read.');}
+ Papa.parse(coverageURL+'&t='+Date.now(),{download:true,header:true,skipEmptyLines:'greedy',transformHeader:h=>h.trim().replace(/^\uFEFF/,''),complete:result=>{
+  const required=['Category','Topic',...coverageChannels];
+  if(!required.every(h=>result.meta.fields?.includes(h))){fail('The Automation status worksheet is unavailable or has unexpected headers.');return;}
+  if(result.errors.length){fail('CSV parsing failed. Check the worksheet format.');return;}
+  const rows=result.data.filter(r=>String(r.Topic||'').trim()).map(r=>({...Object.fromEntries(required.map(h=>[h,String(r[h]||'').trim()])),Status:String(r.Other||'').trim()}));
+  if(!rows.length||rows.some(r=>!r.Category||(r.Category==='Other'?!coverageStatuses.includes(r.Status):coverageChannels.some(ch=>!coverageStatuses.includes(r[ch]))))){fail('The Automation status worksheet contains an invalid category or status.');return;}
+  coverageRows=rows;coverageLast=new Date();coverageLoading=false;coverageError='';message.textContent='Last synchronized: '+coverageLast.toLocaleString();renderCoverage();
+ },error:()=>fail('The published Automation status worksheet could not be read.')});
 }
 document.getElementById('coverage-search').addEventListener('input',renderCoverage);
 document.getElementById('coverage-channel').addEventListener('change',renderCoverage);
