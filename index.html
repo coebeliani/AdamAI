@@ -640,6 +640,13 @@ body{padding-top:var(--design-total-header-height,76px)!important;}
 #tab-coverage .cov-key{display:flex;gap:10px;align-items:flex-start;margin:0 0 17px;font-size:12px;color:#554b63;line-height:1.45}
 #tab-coverage .cov-key strong{display:block;color:#332943;margin-bottom:2px}
 @media(max-width:850px){#tab-coverage .cov-layout{grid-template-columns:minmax(0,1fr)}#tab-coverage .cov-legend{display:flex;gap:14px;flex-wrap:wrap}#tab-coverage .cov-legend h3{width:100%;margin:0}#tab-coverage .cov-key{flex:1;min-width:130px;margin:0}#tab-coverage .cov-card{padding:14px}#tab-coverage .cov-toolbar a{margin-left:0}}
+
+#tab-coverage .cov-other-section{margin-top:20px;padding-top:16px;border-top:1px solid #e8e1ef}
+#tab-coverage .cov-other-section h3{margin:0 0 10px;color:#604181;font-size:15px}
+#coverage-other-table{width:100%;table-layout:fixed;font-size:13px;border-collapse:collapse}
+#coverage-other-table th,#coverage-other-table td{padding:9px 11px;text-align:left;border-bottom:1px solid #ede9f2}
+#coverage-other-table thead th{background:#65448d;color:white;font-size:12px}
+#coverage-other-table th:last-child,#coverage-other-table td:last-child{text-align:center;width:140px}
 </style>
 <div id="tab-coverage" style="display:none">
 <div class="cov-card">
@@ -661,6 +668,11 @@ body{padding-top:var(--design-total-header-height,76px)!important;}
 <div class="cov-key"><span class="cov-symbol cov-none" aria-hidden="true">–</span><div><strong>Not covered</strong>No automation currently listed.</div></div>
 </aside>
 </div>
+<div class="cov-other-section">
+<h3>Other</h3>
+<div class="cov-table-wrap"><table id="coverage-other-table" aria-label="Other automation coverage"></table></div>
+</div>
+
 </div></div>
 <div id="tab-handoffs" class="tab-content" style="display:none;">
     <div class="panel">
@@ -4601,24 +4613,35 @@ const coverageStatuses=['Fully Automated','Semi-Automated (Draft)','Not Covered'
 const coverageURL=CSV_URL.replace('gid=952399576','gid=1256012248');
 let coverageRows=[],coverageLast=null,coverageLoading=false,coverageError='';
 function coverageNode(tag,text,parent){const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(parent)parent.appendChild(n);return n;}
+function coverageBadge(parent,status){
+ const i=coverageStatuses.indexOf(status),badge=coverageNode('span',['✓','✎','–'][i]||'?',parent);
+ badge.className='cov-symbol '+(['cov-full','cov-draft','cov-none'][i]||'cov-none');
+ badge.title=status;badge.setAttribute('role','img');badge.setAttribute('aria-label',status);return badge;
+}
 function renderCoverage(){
- const table=document.getElementById('coverage-table');
+ const table=document.getElementById('coverage-table'),otherTable=document.getElementById('coverage-other-table');
  const query=document.getElementById('coverage-search').value.trim().toLowerCase(),channel=document.getElementById('coverage-channel').value,filter=document.getElementById('coverage-filter').value;
  const channels=channel?[channel]:coverageChannels;
- table.replaceChildren();
+ table.replaceChildren();otherTable.replaceChildren();
  if(!coverageRows.length)return;
- const visible=coverageRows.filter(r=>r.Topic.toLowerCase().includes(query)&&(!filter||channels.some(ch=>r[ch]===filter)));
+ const visible=coverageRows.filter(r=>r.Topic.toLowerCase().includes(query)&&(r.Category==='Other'?(!filter||filter===coverageStatuses[0]):(!filter||channels.some(ch=>r[ch]===filter))));
+ const regular=visible.filter(r=>r.Category!=='Other'),other=visible.filter(r=>r.Category==='Other');
  const head=coverageNode('thead',undefined,table),hr=coverageNode('tr',undefined,head);
  ['Topic',...channels].forEach(v=>coverageNode('th',v,hr));
  const body=coverageNode('tbody',undefined,table);
- for(const group of [...new Set(visible.map(r=>r.Category))]){
+ for(const group of [...new Set(regular.map(r=>r.Category))]){
   const gr=coverageNode('tr',undefined,body),gh=coverageNode('th',group,gr);gh.colSpan=channels.length+1;gh.scope='rowgroup';gr.className='cov-group';
-  for(const row of visible.filter(r=>r.Category===group)){
+  for(const row of regular.filter(r=>r.Category===group)){
    const tr=coverageNode('tr',undefined,body);coverageNode('td',row.Topic,tr);
-   channels.forEach(ch=>{const td=coverageNode('td',undefined,tr),s=row[ch],i=coverageStatuses.indexOf(s),badge=coverageNode('span',['✓','✎','–'][i]||'?',td);badge.className='cov-symbol '+(['cov-full','cov-draft','cov-none'][i]||'cov-none');badge.title=s;badge.setAttribute('role','img');badge.setAttribute('aria-label',s);});
+   channels.forEach(ch=>{const td=coverageNode('td',undefined,tr);coverageBadge(td,row[ch]);});
   }
  }
- if(!visible.length){const td=coverageNode('td','No matching topics.',coverageNode('tr',undefined,body));td.colSpan=channels.length+1;}
+ if(!regular.length){const td=coverageNode('td',other.length?'No topics in the selected channel/status.':'No matching topics.',coverageNode('tr',undefined,body));td.colSpan=channels.length+1;}
+ const otherHead=coverageNode('thead',undefined,otherTable),otherHeader=coverageNode('tr',undefined,otherHead);
+ coverageNode('th','Topic',otherHeader);coverageNode('th','Coverage',otherHeader);
+ const otherBody=coverageNode('tbody',undefined,otherTable);
+ other.forEach(row=>{const tr=coverageNode('tr',undefined,otherBody);coverageNode('td',row.Topic,tr);const td=coverageNode('td',undefined,tr);coverageBadge(td,coverageStatuses[0]);});
+ if(!other.length){const tr=coverageNode('tr',undefined,otherBody),td=coverageNode('td','No other topics listed.',tr);td.colSpan=2;}
 }
 function loadCoverage(){
  if(coverageLoading)return;coverageLoading=true;
@@ -4626,10 +4649,11 @@ function loadCoverage(){
  function fail(reason){coverageLoading=false;coverageError=reason;message.textContent='Unable to synchronize coverage: '+reason+(coverageLast?' Showing last successful data from '+coverageLast.toLocaleString()+'.':'');}
  Papa.parse(coverageURL+'&t='+Date.now(),{download:true,header:true,skipEmptyLines:'greedy',transformHeader:h=>h.trim().replace(/^\uFEFF/,''),complete:result=>{
   const required=['Category','Topic',...coverageChannels];
-  if(!required.every(h=>result.meta.fields?.includes(h))){fail('Worksheet CSV is unavailable or has unexpected headers. Check publication of the Automation status tab.');return;}
+  if(!required.every(h=>result.meta.fields?.includes(h))){fail('Worksheet CSV is unavailable or has unexpected headers. Check the publication of the Automation status tab.');return;}
   if(result.errors.length){fail('CSV parsing failed. Check the worksheet format.');return;}
   const rows=result.data.filter(r=>String(r.Topic||'').trim()).map(r=>Object.fromEntries(required.map(h=>[h,String(r[h]||'').trim()])));
   if(!rows.length||rows.some(r=>!r.Category||coverageChannels.some(ch=>!coverageStatuses.includes(r[ch])))){fail('No valid topics or an invalid status was found. Check the worksheet dropdowns.');return;}
+  if(!rows.some(r=>r.Category==='Other'&&r.Topic==='Shop Questions'))rows.push({Category:'Other',Topic:'Shop Questions',Email:coverageStatuses[2],TnT:coverageStatuses[2],'Auftrag Tickets':coverageStatuses[2],Tickets:coverageStatuses[2]});
   coverageRows=rows;coverageLast=new Date();coverageLoading=false;coverageError='';message.textContent='Last synchronized: '+coverageLast.toLocaleString();renderCoverage();
  },error:()=>fail('The CSV endpoint could not be reached.')});
 }
